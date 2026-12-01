@@ -43,12 +43,21 @@ export function cliTitle(cli: CliProvider): string {
   return 'Cursor'
 }
 
+export interface ThreadGroup {
+  id: string
+  name: string
+  createdAt: number
+  collapsed?: boolean
+}
+
 export interface Project {
   id: string
   name: string
   path: string
   createdAt: number
   collapsed?: boolean
+  /** Optional user-defined subgroups for organizing conversations within this project. */
+  groups?: ThreadGroup[]
   /** Last Cursor model chosen in this project. Unset projects use settings.defaultModel. */
   model?: string
   /** Last Codex model chosen in this project. Unset projects use settings.codexDefaultModel. */
@@ -61,6 +70,8 @@ export interface Project {
 export interface ThreadMeta {
   id: string
   projectId: string
+  /** Optional subgroup id belonging to this thread's project. Omitted when ungrouped. */
+  groupId?: string
   title: string
   /** Only explicit application-generated placeholders are localized; user and legacy titles stay literal. */
   titleKind?: 'default' | 'untitled'
@@ -88,6 +99,9 @@ export interface ThreadMeta {
   /** Last time local items were rebuilt from (or written alongside) the CLI chat store. */
   syncedAt?: number
 }
+
+/** Patch payload for updating thread metadata. `groupId: null` clears the subgroup cleanly over JSON RPC. */
+export type ThreadUpdatePatch = Omit<Partial<ThreadMeta>, 'groupId'> & { groupId?: string | null }
 
 export interface UserItem {
   id: string

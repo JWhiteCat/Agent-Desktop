@@ -189,6 +189,7 @@ export function ThreadView({ thread, changesOpen, onToggleChanges }: Props) {
   const running = useStore((s) => s.app.running.includes(thread.id))
   const starting = useStore((s) => !!s.app.starting?.includes(thread.id))
   const project = useStore((s) => s.app.projects.find((p) => p.id === thread.projectId))
+  const group = thread.groupId ? project?.groups?.find((g) => g.id === thread.groupId) : undefined
   const settings = useStore((s) => s.app.settings)
   const cli = threadCli(thread)
   const models = useStore((s) => s.modelsByCli[cli] ?? s.models)
@@ -309,7 +310,7 @@ export function ThreadView({ thread, changesOpen, onToggleChanges }: Props) {
             </h1>
           )}
           <span className="header-project" title={cwd}>
-            {project?.name ?? t('未知项目')}
+            {project?.name ?? t('未知项目')}{group ? ` / ${group.name}` : ''}
           </span>
           {isWorktree && (
             <span className="badge" title={cwd}>

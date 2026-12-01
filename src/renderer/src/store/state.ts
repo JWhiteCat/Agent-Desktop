@@ -7,7 +7,7 @@ import { syncRemoteViewIfEnabled } from '../lib/view-route'
 import { readCommandCache } from './persistence'
 import { pruneDrafts } from './drafts'
 
-export type View = { kind: 'home'; projectId?: string } | { kind: 'thread'; id: string } | { kind: 'grokbot'; botId?: string }
+export type View = { kind: 'home'; projectId?: string; groupId?: string } | { kind: 'thread'; id: string } | { kind: 'grokbot'; botId?: string }
 
 export interface UIState {
   skinPreview?: SkinConfig
@@ -81,6 +81,7 @@ export function useStore<T>(selector: (s: UIState) => T): T {
       listeners.add(l)
       return () => listeners.delete(l)
     },
+    () => selector(state),
     () => selector(state)
   )
 }

@@ -1,5 +1,5 @@
-import type { Ref } from 'react'
-import type { ThreadMeta } from '@shared/types'
+import type { DragEvent, Ref } from 'react'
+import type { ThreadGroup, ThreadMeta } from '@shared/types'
 import { cliTitle, threadCli } from '@shared/types'
 import { displayThreadTitle } from '@shared/thread-title'
 import { isThreadUnread } from '@shared/task-counts'
@@ -7,7 +7,7 @@ import { copyText } from '../../lib/clipboard'
 import { relativeTime } from '../../lib/format'
 import { useT } from '../../lib/i18n'
 import { errorText, forkThread, openThread, setState, syncThreadFromCli, toast, useStore } from '../../store'
-import { IconArchive, IconBranch, IconCopy, IconEdit, IconFolder, IconMore, IconPin, IconRefresh, IconTrash, Spinner } from '../icons'
+import { IconArchive, IconBranch, IconCopy, IconEdit, IconFolder, IconFolderMove, IconGroup, IconMore, IconPin, IconRefresh, IconTrash, Spinner } from '../icons'
 import { MenuButton, type MenuEntry } from '../Menu'
 import { InlineRename } from './InlineRename'
 
@@ -17,14 +17,50 @@ export function ThreadRow(props: {
   running: boolean
   editing: boolean
   projectName?: string
+  groups?: ThreadGroup[]
+  dragging?: boolean
   rowRef?: Ref<HTMLDivElement>
   onEdit: () => void
   onEditDone: () => void
+  onDragStart?: (e: DragEvent<HTMLDivElement>) => void
+  onDragEnd?: (e: DragEvent<HTMLDivElement>) => void
 }) {
   const t = useT()
   const { thread, active, running, editing } = props
   const unread = useStore((s) => isThreadUnread(thread, s.app))
   const title = displayThreadTitle(thread, t)
+  const groups = props.groups ?? []
+  const moveEntry: MenuEntry = groups.length > 0
+    ? {
+        label: t('移动到分组'),
+        icon: <IconFolderMove size={14} />,
+        submenu: [
+          {
+            label: t('移出分组（项目根部）'),
+            icon: <IconFolder size={14} />,
+            checked: !thread.groupId,
+            onSelect: () => {
+              if (thread.groupId) void window.api.updateThread(thread.id, { groupId: null })
+            }
+          },
+          'separator',
+          ...groups.map((group) => ({
+            label: group.name,
+            icon: <IconGroup size={14} />,
+            checked: thread.groupId === group.id,
+            onSelect: () => {
+              if (thread.groupId !== group.id) void window.api.updateThread(thread.id, { groupId: group.id })
+            }
+          }))
+        ]
+      }
+    : {
+        label: t('移动到分组'),
+        icon: <IconFolderMove size={14} />,
+        disabled: true,
+        hint: t('暂无分组'),
+        onSelect: () => {}
+      }
   const menu: MenuEntry[] = [
     { label: t('重命名'), icon: <IconEdit size={14} />, onSelect: props.onEdit },
     {
@@ -40,6 +76,7 @@ export function ThreadRow(props: {
       icon: <IconArchive size={14} />,
       onSelect: () => window.api.updateThread(thread.id, { archived: !thread.archived })
     },
+    moveEntry,
     'separator',
     {
       label: t('从 CLI 同步历史'),
@@ -79,7 +116,10 @@ export function ThreadRow(props: {
   return (
     <div
       ref={props.rowRef}
-      className={`thread-row ${active ? 'active' : ''} ${thread.archived ? 'archived' : ''}`}
+      className={`thread-row ${active ? 'active' : ''} ${thread.archived ? 'archived' : ''} ${props.dragging ? 'dragging' : ''}`}
+      draggable={!editing && !!props.onDragStart}
+      onDragStart={editing ? undefined : props.onDragStart}
+      onDragEnd={props.onDragEnd}
       onClick={() => openThread(thread.id)}
       onDoubleClick={props.onEdit}
       title={thread.preview ? `${title}\n\n${thread.preview}` : title}

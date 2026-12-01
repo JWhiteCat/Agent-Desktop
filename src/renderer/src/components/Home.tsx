@@ -8,7 +8,7 @@ import { defaultModelFor, favoritesFor, modelForChat, projectModelFor } from '..
 import { addProjectInteractive, chatModel, cliCommands, goHome, loadSkillCommands, openThread, setCliProvider, skillCommands, startThread, useStore } from '../store'
 import { projectDraftScope, useDraftState } from '../store/drafts'
 import { Composer, type ComposerHandle } from './Composer'
-import { IconChevronDown, IconFolder, IconImport, IconPlus } from './icons'
+import { IconChevronDown, IconFolder, IconImport, IconPlus, IconX } from './icons'
 import { MenuList, Popover } from './Menu'
 
 const SUGGESTIONS = [
@@ -18,12 +18,13 @@ const SUGGESTIONS = [
   '检查依赖和构建配置，给出升级建议'
 ]
 
-export function Home({ projectId, onOpenImport }: { projectId?: string; onOpenImport: () => void }) {
+export function Home({ projectId, groupId, onOpenImport }: { projectId?: string; groupId?: string; onOpenImport: () => void }) {
   const t = useT()
   const projects = useStore((s) => s.app.projects)
   const threads = useStore((s) => s.app.threads)
   const settings = useStore((s) => s.app.settings)
   const project = projects.find((p) => p.id === projectId) ?? projects[0]
+  const group = project?.groups?.find((g) => g.id === groupId)
   const draftScope = project ? projectDraftScope(project.id) : undefined
   const defaultCli = normalizeCliProvider(settings.cliProvider)
   const [cli, setCli] = useDraftState(draftScope, 'cli', defaultCli)
@@ -78,12 +79,29 @@ export function Home({ projectId, onOpenImport }: { projectId?: string; onOpenIm
           </div>
         ) : (
           <>
-            <button ref={pickerBtn} className="project-picker" onClick={() => setPickerOpen((o) => !o)} title={project?.path}>
-              <IconFolder size={15} />
-              <span>{project?.name}</span>
-              <span className="muted small">{project && shortPath(project.path)}</span>
-              <IconChevronDown size={12} />
-            </button>
+            <div className="home-target">
+              <button ref={pickerBtn} className="project-picker" onClick={() => setPickerOpen((o) => !o)} title={project?.path}>
+                <IconFolder size={15} />
+                <span>{project?.name}</span>
+                <span className="muted small">{project && shortPath(project.path)}</span>
+                <IconChevronDown size={12} />
+              </button>
+              {group && (
+                <span className="home-group-chip" title={group.name}>
+                  <span className="home-group-sep">/</span>
+                  <span className="home-group-name">{group.name}</span>
+                  <button
+                    type="button"
+                    className="icon-btn tiny"
+                    title={t('取消目标分组')}
+                    aria-label={t('取消目标分组')}
+                    onClick={() => project && goHome(project.id)}
+                  >
+                    <IconX size={11} />
+                  </button>
+                </span>
+              )}
+            </div>
             <Popover anchor={pickerBtn.current} open={pickerOpen} onClose={() => setPickerOpen(false)}>
               <MenuList
                 onClose={() => setPickerOpen(false)}
@@ -148,7 +166,7 @@ export function Home({ projectId, onOpenImport }: { projectId?: string; onOpenIm
                   : t('在 {project} 中让 Agent 做点什么…', { project: project.name })
               }
               onSend={async (text, opts) => {
-                await startThread(project.id, text, opts)
+                await startThread(project.id, text, opts, group?.id)
               }}
             />
           </div>

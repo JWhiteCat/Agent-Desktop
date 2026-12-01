@@ -3,14 +3,14 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { getRuntimeDataDir } from './runtime-paths'
 import { normalizeMcpServers, normalizeSkills } from '@shared/agent-config'
-import { normalizeLanguage } from '@shared/i18n'
+import { normalizeLanguage, t as translate } from '@shared/i18n'
 import { normalizeGrokBotNames } from '@shared/grokbot'
 import { normalizePanelWidths } from '@shared/panel-widths'
 import { normalizeFontFamily, normalizeFontSize } from '@shared/appearance'
 import { normalizeToolbarButtons } from '@shared/toolbar'
 import { normalizeSkin, normalizeSkins } from '@shared/skins'
 import { repairTurnTimings } from '@shared/turn-performance'
-import { DEFAULT_SETTINGS, normalizeCliProvider, threadCli, type Item, type Project, type ResultItem, type Settings, type ThreadMeta } from '@shared/types'
+import { DEFAULT_SETTINGS, normalizeCliProvider, threadCli, type Item, type Project, type ResultItem, type Settings, type ThreadGroup, type ThreadMeta, type ThreadUpdatePatch } from '@shared/types'
 import { restoreToolFileChanges } from './tool-file-changes'
 import { newId } from './id'
 import { pathKey, writeTextSafely } from './local-files'
@@ -74,6 +74,28 @@ function isValidThreadId(id: unknown): id is string {
   return typeof id === 'string' && id.length > 0 && id !== '.' && id !== '..' && !/[/\\\0:]/.test(id)
 }
 
+function normalizeGroups(raw: unknown): ThreadGroup[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const seen = new Set<string>()
+  const groups: ThreadGroup[] = []
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
+    const item = entry as Partial<ThreadGroup>
+    const id = typeof item.id === 'string' ? item.id.trim() : ''
+    const name = typeof item.name === 'string' ? item.name.trim() : ''
+    if (!id || !name || seen.has(id)) continue
+    seen.add(id)
+    const group: ThreadGroup = {
+      id,
+      name,
+      createdAt: typeof item.createdAt === 'number' && Number.isFinite(item.createdAt) ? item.createdAt : Date.now()
+    }
+    if (typeof item.collapsed === 'boolean') group.collapsed = item.collapsed
+    groups.push(group)
+  }
+  return groups.length ? groups : undefined
+}
+
 export class Store {
   private readonly dir: string
   private readonly threadsDir: string
@@ -117,10 +139,36 @@ export class Store {
     const remotePublicSshPort = typeof rawSshPort === 'number' && Number.isInteger(rawSshPort) && rawSshPort >= 1 && rawSshPort <= 65535 ? rawSshPort : 22
     const fontFamily = normalizeFontFamily(loadedSettings?.fontFamily)
     const fontSize = normalizeFontSize(loadedSettings?.fontSize)
+    const rawProjects = Array.isArray(loaded?.projects) ? loaded.projects : []
+    const projects = rawProjects.map((project) => {
+      if (!project || typeof project !== 'object' || Array.isArray(project) || !Object.hasOwn(project, 'groups')) return project
+      const groups = normalizeGroups(project.groups)
+      if (!groups) {
+        const rest = { ...project }
+        delete rest.groups
+        return rest
+      }
+      return { ...project, groups }
+    })
+    const validGroupIdsByProject = new Map<string, Set<string>>()
+    for (const project of projects) {
+      if (project?.id && project.groups?.length) {
+        validGroupIdsByProject.set(project.id, new Set(project.groups.map((group) => group.id)))
+      }
+    }
+    const rawThreads = Array.isArray(loaded?.threads) ? loaded.threads : []
+    const threads = rawThreads.map((thread) => {
+      if (!thread || typeof thread !== 'object' || Array.isArray(thread) || !Object.hasOwn(thread, 'groupId')) return thread
+      const groupId = typeof thread.groupId === 'string' ? thread.groupId : ''
+      if (groupId && validGroupIdsByProject.get(thread.projectId)?.has(groupId)) return thread
+      const rest = { ...thread }
+      delete rest.groupId
+      return rest
+    })
     this.state = {
       version: 1,
-      projects: Array.isArray(loaded?.projects) ? loaded.projects : [],
-      threads: Array.isArray(loaded?.threads) ? loaded.threads : [],
+      projects,
+      threads,
       settings: {
         ...DEFAULT_SETTINGS,
         ...loadedSettings,
@@ -249,6 +297,63 @@ export class Store {
     this.scheduleSave()
   }
 
+  private findGroup(projectId: string, groupId: string | undefined): ThreadGroup | undefined {
+    if (!groupId) return undefined
+    return this.project(projectId)?.groups?.find((group) => group.id === groupId)
+  }
+
+  createGroup(projectId: string, name: string): ThreadGroup {
+    const p = this.project(projectId)
+    if (!p) throw new Error(translate('项目不存在'))
+    const trimmed = typeof name === 'string' ? name.trim() : ''
+    if (!trimmed) throw new Error(translate('分组名称不能为空'))
+    const group: ThreadGroup = { id: newId(), name: trimmed, createdAt: Date.now() }
+    p.groups = [...(p.groups ?? []), group]
+    if (p.collapsed) p.collapsed = false
+    this.scheduleSave()
+    return group
+  }
+
+  updateGroup(projectId: string, groupId: string, patch: Partial<Pick<ThreadGroup, 'name' | 'collapsed'>>): void {
+    const g = this.findGroup(projectId, groupId)
+    if (!g) return
+    let changed = false
+    if (typeof patch.name === 'string') {
+      const trimmed = patch.name.trim()
+      if (trimmed && trimmed !== g.name) {
+        g.name = trimmed
+        changed = true
+      }
+    }
+    if (typeof patch.collapsed === 'boolean' && patch.collapsed !== g.collapsed) {
+      g.collapsed = patch.collapsed
+      changed = true
+    }
+    if (changed) this.scheduleSave()
+  }
+
+  removeGroup(projectId: string, groupId: string): void {
+    const p = this.project(projectId)
+    if (!p?.groups?.some((g) => g.id === groupId)) return
+    const remaining = p.groups.filter((g) => g.id !== groupId)
+    if (remaining.length) p.groups = remaining
+    else delete p.groups
+    for (const t of this.state.threads) {
+      if (t.projectId === projectId && t.groupId === groupId) delete t.groupId
+    }
+    this.scheduleSave()
+  }
+
+  reorderGroups(projectId: string, ids: string[]): void {
+    const p = this.project(projectId)
+    if (!p?.groups?.length) return
+    const byId = new Map(p.groups.map((g) => [g.id, g]))
+    const ordered = ids.map((id) => byId.get(id)).filter((g): g is ThreadGroup => !!g)
+    const rest = p.groups.filter((g) => !ids.includes(g.id))
+    p.groups = [...ordered, ...rest]
+    this.scheduleSave()
+  }
+
   thread(id: string): ThreadMeta | undefined {
     return this.state.threads.find((t) => t.id === id)
   }
@@ -257,14 +362,17 @@ export class Store {
     const id = init.id ?? newId()
     if (!isValidThreadId(id)) throw new Error(`Invalid thread id: ${String(id)}`)
     const now = Date.now()
-    const thread: ThreadMeta = { createdAt: now, updatedAt: now, ...init, id }
+    const { groupId: rawGroupId, ...rest } = init
+    const group = this.findGroup(init.projectId, rawGroupId)
+    const thread: ThreadMeta = { createdAt: now, updatedAt: now, ...rest, id, ...(group ? { groupId: group.id } : {}) }
+    if (group?.collapsed) group.collapsed = false
     this.state.threads.push(thread)
     this.itemsCache.set(thread.id, [])
     this.scheduleSave()
     return thread
   }
 
-  updateThread(id: string, patch: Partial<ThreadMeta>): ThreadMeta | undefined {
+  updateThread(id: string, patch: ThreadUpdatePatch): ThreadMeta | undefined {
     const t = this.thread(id)
     if (!t) return undefined
     const nextCli = patch.cli !== undefined ? normalizeCliProvider(patch.cli) : undefined
@@ -276,7 +384,9 @@ export class Store {
       }
       this.markItemsDirty(id)
     }
-    const nextPatch: Partial<ThreadMeta> = nextCli !== undefined ? { ...patch, cli: nextCli } : { ...patch }
+    const hasGroupPatch = Object.hasOwn(patch, 'groupId')
+    const { groupId: rawGroupId, ...restPatch } = patch
+    const nextPatch: Partial<ThreadMeta> = nextCli !== undefined ? { ...restPatch, cli: nextCli } : { ...restPatch }
     if (cliChanged) {
       // Each new CLI session starts empty. Refresh even a pending replay marker:
       // the previous CLI may have failed after adding new messages to the transcript.
@@ -284,6 +394,13 @@ export class Store {
       if (items.some((item) => item.kind === 'user' || item.kind === 'assistant')) nextPatch.forkContextThroughItemId = items.at(-1)?.id
     }
     Object.assign(t, nextPatch, { id: t.id })
+    if (hasGroupPatch) {
+      if (rawGroupId === null || rawGroupId === undefined || rawGroupId === '') {
+        delete t.groupId
+      } else if (this.findGroup(t.projectId, rawGroupId)) {
+        t.groupId = rawGroupId
+      }
+    }
     // A title supplied without an explicit placeholder marker is a literal name.
     if (typeof patch.title === 'string' && !Object.hasOwn(patch, 'titleKind')) delete t.titleKind
     if (cliChanged) {

@@ -44,7 +44,29 @@ export const IconSearch = (p: P) =>
     </>
   ))
 export const IconFolder = (p: P) => base(p, <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />)
+export const IconFolderPlus = (p: P) =>
+  base(p, (
+    <>
+      <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+      <path d="M12 10.5v5M9.5 13h5" />
+    </>
+  ))
+export const IconFolderMove = (p: P) =>
+  base(p, (
+    <>
+      <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+      <path d="M9.5 13h5M12.5 10.5 15 13l-2.5 2.5" />
+    </>
+  ))
+export const IconGroup = (p: P) =>
+  base(p, (
+    <>
+      <path d="M3 8a2 2 0 0 1 2-2h3.5l1.5 1.8H19a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+      <path d="M3 11h18" />
+    </>
+  ))
 export const IconPlus = (p: P) => base(p, <path d="M12 5v14M5 12h14" />)
+export const IconChevronLeft = (p: P) => base(p, <path d="m15 6-6 6 6 6" />)
 export const IconChevronRight = (p: P) => base(p, <path d="m9 6 6 6-6 6" />)
 export const IconChevronDown = (p: P) => base(p, <path d="m6 9 6 6 6-6" />)
 export const IconMore = (p: P) =>

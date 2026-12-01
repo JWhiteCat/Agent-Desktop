@@ -24,7 +24,9 @@ import type {
   PrepareRequest,
   SendRequest,
   Settings,
-  ThreadMeta
+  ThreadGroup,
+  ThreadMeta,
+  ThreadUpdatePatch
 } from './types'
 import type { SlashCommand } from './commands'
 import type { SkinConfig, SkinSource, WallpaperEntry } from './skins'
@@ -49,8 +51,12 @@ export interface DesktopApi {
   removeProject(id: string): Promise<void>
   reorderProjects(ids: string[]): Promise<void>
   collapseAllProjects(): Promise<void>
-  createThread(projectId: string, mode: AgentMode, model: string, force?: boolean, cli?: CliProvider): Promise<ThreadMeta>
-  updateThread(id: string, patch: Partial<ThreadMeta>): Promise<void>
+  createGroup(projectId: string, name: string): Promise<ThreadGroup>
+  updateGroup(projectId: string, groupId: string, patch: Partial<Pick<ThreadGroup, 'name' | 'collapsed'>>): Promise<void>
+  removeGroup(projectId: string, groupId: string): Promise<void>
+  reorderGroups(projectId: string, ids: string[]): Promise<void>
+  createThread(projectId: string, mode: AgentMode, model: string, force?: boolean, cli?: CliProvider, groupId?: string): Promise<ThreadMeta>
+  updateThread(id: string, patch: ThreadUpdatePatch): Promise<void>
   deleteThread(id: string): Promise<void>
   /** Copies the conversation. `throughItemId` keeps messages only through that item. */
   forkThread(id: string, throughItemId?: string): Promise<ForkResult>

@@ -1,13 +1,17 @@
 import type { View } from '../store/state'
 import { REMOTE_VIEW_KEY } from '../store/persistence'
 
-type RoutedApp = { threads: { id: string }[]; projects: { id: string }[] }
+type RoutedApp = { threads: { id: string }[]; projects: { id: string; groups?: { id: string }[] }[] }
 
 /** Hash fragment for the open page, without the leading `#`. */
 export function viewHash(view: View): string {
   if (view.kind === 'thread') return `thread=${encodeURIComponent(view.id)}`
   if (view.kind === 'grokbot') return view.botId ? `grokbot=${encodeURIComponent(view.botId)}` : 'grokbot'
-  if (view.projectId) return `project=${encodeURIComponent(view.projectId)}`
+  if (view.projectId) {
+    return view.groupId
+      ? `project=${encodeURIComponent(view.projectId)}&group=${encodeURIComponent(view.groupId)}`
+      : `project=${encodeURIComponent(view.projectId)}`
+  }
   return ''
 }
 
@@ -23,7 +27,15 @@ export function viewFromHash(hash: string, app: RoutedApp): View | null {
     return botId ? { kind: 'grokbot', botId } : { kind: 'grokbot' }
   }
   const projectId = params.get('project')
-  if (projectId) return app.projects.some((project) => project.id === projectId) ? { kind: 'home', projectId } : null
+  if (projectId) {
+    const project = app.projects.find((item) => item.id === projectId)
+    if (!project) return null
+    const groupId = params.get('group')
+    if (groupId && project.groups?.some((group) => group.id === groupId)) {
+      return { kind: 'home', projectId, groupId }
+    }
+    return { kind: 'home', projectId }
+  }
   return null
 }
 
@@ -46,7 +58,7 @@ export function enableRemoteViewSync(): void {
 function sameView(a: View, b: View): boolean {
   if (a.kind === 'thread' && b.kind === 'thread') return a.id === b.id
   if (a.kind === 'grokbot' && b.kind === 'grokbot') return a.botId === b.botId
-  if (a.kind === 'home' && b.kind === 'home') return a.projectId === b.projectId
+  if (a.kind === 'home' && b.kind === 'home') return a.projectId === b.projectId && a.groupId === b.groupId
   return false
 }
 

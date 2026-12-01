@@ -1,7 +1,7 @@
 import { t as translate } from '@shared/i18n'
 import { dialog } from 'electron'
 import fs from 'node:fs'
-import type { Project } from '@shared/types'
+import type { Project, ThreadGroup } from '@shared/types'
 import { releaseWorktrees } from '../git'
 import type { Handler } from '../remote'
 import { worktreeRoot } from '../sessions'
@@ -46,6 +46,23 @@ export function projectHandlers(deps: IpcDeps): Record<string, Handler> {
     },
     'project:reorder': (ids: string[]) => {
       store.reorderProjects(ids)
+      broadcast()
+    },
+    'project:createGroup': (projectId: string, name: string) => {
+      const group = store.createGroup(projectId, name)
+      broadcast()
+      return group
+    },
+    'project:updateGroup': (projectId: string, groupId: string, patch: Partial<Pick<ThreadGroup, 'name' | 'collapsed'>>) => {
+      store.updateGroup(projectId, groupId, patch)
+      broadcast()
+    },
+    'project:removeGroup': (projectId: string, groupId: string) => {
+      store.removeGroup(projectId, groupId)
+      broadcast()
+    },
+    'project:reorderGroups': (projectId: string, ids: string[]) => {
+      store.reorderGroups(projectId, ids)
       broadcast()
     }
   }

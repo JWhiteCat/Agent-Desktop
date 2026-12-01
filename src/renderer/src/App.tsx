@@ -111,7 +111,11 @@ export default function App() {
         ) : view.kind === 'grokbot' ? (
           <GrokBotView botId={view.botId} onOpenSettings={() => setDialog('settings')} />
         ) : (
-          <Home projectId={view.kind === 'home' ? view.projectId : undefined} onOpenImport={() => setDialog('import')} />
+          <Home
+            projectId={view.kind === 'home' ? view.projectId : undefined}
+            groupId={view.kind === 'home' ? view.groupId : undefined}
+            onOpenImport={() => setDialog('import')}
+          />
         )}
       </main>
       {showChanges && thread && <ChangesPanel thread={thread} onClose={() => setChangesOpen(false)} />}

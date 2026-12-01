@@ -58,9 +58,11 @@ async function openNextTaskThread(kind: 'running' | 'unread'): Promise<void> {
   })
   try {
     const project = state.app.projects.find((project) => project.id === thread.projectId)
+    const group = thread.groupId ? project?.groups?.find((item) => item.id === thread.groupId) : undefined
     const results = await Promise.allSettled([
       openThread(thread.id),
-      project?.collapsed ? window.api.updateProject(project.id, { collapsed: false }) : Promise.resolve()
+      project?.collapsed ? window.api.updateProject(project.id, { collapsed: false }) : Promise.resolve(),
+      project && group?.collapsed ? window.api.updateGroup(project.id, group.id, { collapsed: false }) : Promise.resolve()
     ])
     const errors = new Set(results.flatMap((result) => result.status === 'rejected' ? [errorText(result.reason)] : []))
     for (const error of errors) toast(error, 'error')
@@ -174,11 +176,12 @@ export function openGrokBot(botId?: string): void {
   setState({ view: { kind: 'grokbot', botId } })
 }
 
-export function goHome(projectId?: string): void {
+export function goHome(projectId?: string, groupId?: string): void {
   const state = getState()
   const pid = projectId ?? state.lastProjectId ?? state.app.projects[0]?.id
   if (pid) rememberProject(pid)
-  setState({ view: { kind: 'home', projectId: pid } })
+  const validGroupId = pid && groupId && state.app.projects.find((p) => p.id === pid)?.groups?.some((g) => g.id === groupId) ? groupId : undefined
+  setState({ view: validGroupId ? { kind: 'home', projectId: pid, groupId: validGroupId } : { kind: 'home', projectId: pid } })
 }
 
 export async function answerQuestion(threadId: string, questionId: string, answers: QuestionAnswer[] | null): Promise<void> {
@@ -224,8 +227,10 @@ export function sendQueuedNow(threadId: string, messageId: string): Promise<void
   return queueAction(() => window.api.sendQueuedNow(threadId, messageId))
 }
 
-export async function startThread(projectId: string, prompt: string, opts: SendOptions): Promise<ThreadMeta> {
-  const thread = await window.api.createThread(projectId, opts.mode, opts.model, opts.force, opts.cli)
+export async function startThread(projectId: string, prompt: string, opts: SendOptions, groupId?: string): Promise<ThreadMeta> {
+  const thread = groupId
+    ? await window.api.createThread(projectId, opts.mode, opts.model, opts.force, opts.cli, groupId)
+    : await window.api.createThread(projectId, opts.mode, opts.model, opts.force, opts.cli)
   setState((s) => ({
     app: s.app.threads.some((t) => t.id === thread.id) ? s.app : { ...s.app, threads: [...s.app.threads, thread] },
     items: { ...s.items, [thread.id]: [] }

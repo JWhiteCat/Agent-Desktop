@@ -150,7 +150,14 @@ export function createWebApi(): DesktopApi {
     removeProject: (id) => call('project:remove', id),
     reorderProjects: (ids) => call('project:reorder', ids),
     collapseAllProjects: () => call('project:collapseAll'),
-    createThread: (projectId, mode, model, force, cli) => call('thread:create', projectId, mode, model, force, cli),
+    createGroup: (projectId, name) => call('project:createGroup', projectId, name),
+    updateGroup: (projectId, groupId, patch) => call('project:updateGroup', projectId, groupId, patch),
+    removeGroup: (projectId, groupId) => call('project:removeGroup', projectId, groupId),
+    reorderGroups: (projectId, ids) => call('project:reorderGroups', projectId, ids),
+    createThread: (projectId, mode, model, force, cli, groupId) =>
+      groupId === undefined
+        ? call('thread:create', projectId, mode, model, force, cli)
+        : call('thread:create', projectId, mode, model, force, cli, groupId),
     updateThread: (id, patch) => call('thread:update', id, patch),
     deleteThread: (id) => call('thread:delete', id),
     forkThread: (id, throughItemId) => call('thread:fork', id, throughItemId),

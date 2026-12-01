@@ -196,6 +196,7 @@ export async function forkThread(deps: HistoryDeps, id: string, throughItemId?: 
 
   const thread = deps.store.createThread({
     projectId: src.projectId,
+    ...(src.groupId ? { groupId: src.groupId } : {}),
     title,
     chatId,
     forkContextThroughItemId,

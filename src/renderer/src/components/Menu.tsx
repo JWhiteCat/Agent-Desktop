@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { useT } from '../lib/i18n'
+import { IconChevronLeft, IconChevronRight } from './icons'
 
 export interface MenuItem {
   label: string
@@ -8,10 +10,22 @@ export interface MenuItem {
   checked?: boolean
   disabled?: boolean
   hint?: string
+  submenu?: undefined
   onSelect: () => void
 }
 
-export type MenuEntry = MenuItem | 'separator'
+export interface MenuSubmenuItem {
+  label: string
+  icon?: React.ReactNode
+  danger?: boolean
+  checked?: boolean
+  disabled?: boolean
+  hint?: string
+  submenu: MenuEntry[]
+  onSelect?: never
+}
+
+export type MenuEntry = MenuItem | MenuSubmenuItem | 'separator'
 
 interface PopoverProps {
   anchor: HTMLElement | null
@@ -86,26 +100,50 @@ export function Popover({ anchor, open, onClose, children, placement = 'bottom-s
 }
 
 export function MenuList({ items, onClose, role }: { items: MenuEntry[]; onClose: () => void; role?: 'menu' }) {
+  const t = useT()
+  const [submenu, setSubmenu] = useState<{ label: string; items: MenuEntry[] } | null>(null)
+  const visible = submenu ? submenu.items : items
   return (
     <div className="menu" role={role}>
-      {items.map((it, i) =>
+      {submenu && (
+        <>
+          <button
+            type="button"
+            role={role ? 'menuitem' : undefined}
+            className="menu-item menu-back"
+            aria-label={t('返回')}
+            onClick={() => setSubmenu(null)}
+          >
+            <span className="menu-icon"><IconChevronLeft size={13} /></span>
+            <span className="menu-label">{submenu.label}</span>
+          </button>
+          <div className="menu-sep" />
+        </>
+      )}
+      {visible.map((it, i) =>
         it === 'separator' ? (
           <div key={i} className="menu-sep" />
         ) : (
           <button
+            type="button"
             key={i}
             role={role ? 'menuitem' : undefined}
             className={`menu-item ${it.danger ? 'danger' : ''}`}
             disabled={it.disabled}
             onClick={() => {
+              if (it.submenu) {
+                setSubmenu({ label: it.label, items: it.submenu })
+                return
+              }
               onClose()
-              it.onSelect()
+              it.onSelect?.()
             }}
           >
             <span className="menu-icon">{it.icon}</span>
             <span className="menu-label">{it.label}</span>
             {it.hint && <span className="menu-hint">{it.hint}</span>}
             {it.checked && <span className="menu-check">✓</span>}
+            {it.submenu && !it.disabled && <span className="menu-arrow"><IconChevronRight size={12} /></span>}
           </button>
         )
       )}
