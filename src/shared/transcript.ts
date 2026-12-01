@@ -2,7 +2,7 @@ import type { AssistantItem, Item } from './types'
 
 const CURSOR_TERMINALS_RE = /(?:^|[\s"'\\/])\.cursor[\\/]projects[\\/][^"'\\\r\n]+[\\/]terminals[\\/]/i
 const CURSOR_AGENT_TOOLS_RE = /(?:^|[\s"'\\/])\.cursor[\\/]projects[\\/][^"'\\\r\n]+[\\/]agent-tools[\\/]/i
-const RETRIABLE_STREAM_ERROR_RE = /^\s*Error:\s*RetriableError\b/
+const RETRIABLE_STREAM_ERROR_RE = /^\s*(?:Error:\s*)?RetriableError\b/
 const TOOL_PATH_KEYS = ['path', 'Path', 'filePath', 'targetFile', 'command', 'CommandLine'] as const
 const SUBSTANTIAL_ASSISTANT_MIN_LENGTH = 200
 

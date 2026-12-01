@@ -7,7 +7,9 @@ import type { CodexTurnUsageReader } from '../codex-turn-usage'
 import { newId } from '../id'
 import type { StreamReducer } from '../reducer'
 import { isCodexRoutingTimeout } from '../system-proxy'
-import { automaticContinueNotice, automaticContinuePrompt, isAutomaticContinueFailure } from './auto-continue'
+import {
+  automaticContinueNotice, automaticContinuePrompt, isAutomaticContinueFailure, type AutoContinueMode
+} from './auto-continue'
 import { cliLabel } from './provider'
 import { abandonQuestions } from './requests'
 
@@ -30,12 +32,14 @@ export interface FinalizeRunInput {
   codexUsage?: CodexTurnUsageReader
   weeklyQuotaEstimate?: WeeklyQuotaEstimate
   recover: boolean
+  recoverMode?: AutoContinueMode
 }
 
 export interface FinalizeRunOutput {
   changed: Item[]
   resultId?: string
   recover: boolean
+  recoverMode?: AutoContinueMode
   continuePrompt?: string
   recoverNotice?: string
   preview: string
@@ -125,8 +129,9 @@ export function finalizeTurnItems(input: FinalizeRunInput): FinalizeRunOutput {
   }
 
   const recover = input.recover
-  const continuePrompt = recover ? automaticContinuePrompt() : undefined
-  const recoverNotice = continuePrompt ? automaticContinueNotice(provider) : undefined
+  const recoverMode: AutoContinueMode | undefined = recover ? (input.recoverMode ?? 'continue') : undefined
+  const continuePrompt = recover && recoverMode === 'continue' ? automaticContinuePrompt() : undefined
+  const recoverNotice = recover && recoverMode ? automaticContinueNotice(provider, recoverMode) : undefined
 
   if (input.verification && !stopped) {
     const result = ensureResult(model, true)
@@ -153,6 +158,7 @@ export function finalizeTurnItems(input: FinalizeRunInput): FinalizeRunOutput {
       failText: input.failText,
       stderr: input.stderr,
       code: input.code,
+      recover,
       continuePrompt,
       recoverNotice
     })
@@ -167,8 +173,8 @@ export function finalizeTurnItems(input: FinalizeRunInput): FinalizeRunOutput {
   }
 
   const turnPreview = wakeup ? '' : latestTurnPreview(items, { currentTurnOnly: true })
-  const preview = (recoverNotice && continuePrompt
-    ? translate(recoverNotice, { word: continuePrompt })
+  const preview = (recover && recoverNotice
+    ? (continuePrompt ? translate(recoverNotice, { word: continuePrompt }) : translate(recoverNotice))
     : turnPreview || r.lastAssistantText)
     .replace(/\s+/g, ' ')
     .trim()
@@ -181,7 +187,7 @@ export function finalizeTurnItems(input: FinalizeRunInput): FinalizeRunOutput {
     if (notice?.kind === 'notice') summary = notice.text.replace(/\s+/g, ' ').trim().slice(0, 120)
   }
 
-  return { changed, resultId, recover, continuePrompt, recoverNotice, preview, failed, summary }
+  return { changed, resultId, recover, recoverMode, continuePrompt, recoverNotice, preview, failed, summary }
 }
 
 function appendTerminalNotice(params: {
@@ -195,10 +201,11 @@ function appendTerminalNotice(params: {
   failText?: string
   stderr: string
   code: number | null
+  recover: boolean
   continuePrompt?: string
   recoverNotice?: string
 }): void {
-  const { items, reducer: r, changed, provider, stopped, spawnError, autoContinue, failText, stderr, code, continuePrompt, recoverNotice } = params
+  const { items, reducer: r, changed, provider, stopped, spawnError, autoContinue, failText, stderr, code, recover, continuePrompt, recoverNotice } = params
   if (stopped) {
     changed.push(r.push({ id: newId(), kind: 'notice', level: 'info', ...localizedMessage('已停止') }))
     return
@@ -214,13 +221,18 @@ function appendTerminalNotice(params: {
     )
     return
   }
-  if (continuePrompt && recoverNotice) {
+  if (recover && recoverNotice) {
     const existing = [...items].reverse().find((item) => item.kind === 'result')
     if (existing?.kind === 'result' && existing.isError) {
       existing.isError = false
       changed.push(existing)
     }
-    changed.push(r.push({ id: newId(), kind: 'notice', level: 'info', ...localizedMessage(recoverNotice, { word: continuePrompt }) }))
+    changed.push(r.push({
+      id: newId(),
+      kind: 'notice',
+      level: 'info',
+      ...(continuePrompt ? localizedMessage(recoverNotice, { word: continuePrompt }) : localizedMessage(recoverNotice))
+    }))
     return
   }
   if (autoContinue && r.gotResult && isAutomaticContinueFailure(provider, r.lastAssistantText)) {

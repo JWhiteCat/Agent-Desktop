@@ -31,7 +31,10 @@ import {
 } from './session/provider'
 import { answerPendingQuestion, onAcpRequest, onIdleAcpRequest, settleQuestion, type InteractionRun } from './session/requests'
 import { SessionUsage } from './session/usage'
-import { isAutomaticContinueFailure } from './session/auto-continue'
+import {
+  decideAutoContinueMode, isAutomaticContinueFailure, readCursorRootBlobId,
+  type AutoContinueMode, type CursorCheckpointReader
+} from './session/auto-continue'
 import { SessionQueue } from './session/queue'
 import { SlashCommandRegistry } from './session/commands'
 import { buildTurnPrompt } from './session/prompt'
@@ -45,7 +48,9 @@ import type { Store } from './store'
 import { openAntigravityGateway, usesAntigravityGateway, type AntigravityGateway } from './antigravity-gateway'
 
 export { leftPlanMode } from './session/provider'
-export { automaticContinuePrompt, isCodexModelCapacity, isCursorRetriableDisconnect } from './session/auto-continue'
+export {
+  automaticContinuePrompt, decideAutoContinueMode, isCodexModelCapacity, isCursorRetriableDisconnect, readCursorRootBlobId
+} from './session/auto-continue'
 
 /** One ACP process kept alive so the next message skips startup and session restoration. */
 interface AgentProc extends SessionConnection {
@@ -80,6 +85,12 @@ interface Run extends InteractionRun {
   /** SwitchMode tool calls seen this turn; their completion carries no kind. */
   switchCalls: Set<string>
   failText?: string
+  /** Original prompt text for this turn, reused if Cursor drops before saving a checkpoint. */
+  prompt: string
+  /** True once `session/prompt` has been dispatched for this turn. */
+  promptSent?: boolean
+  /** Cursor `store.db` `latestRootBlobId` captured immediately before `session/prompt`. */
+  cursorCheckpointBefore?: string
   /** Model selected for this turn, reused by the one automatic continue. */
   model: string
   /** This turn is the single automatic「继续」. It must not send another. */
@@ -169,7 +180,8 @@ export class SessionManager {
     readCodexAccount = loadCodexAccountUsage,
     readCodexQuota = loadCodexQuota,
     readAntigravityQuota = loadAntigravityQuota,
-    private readonly maxIdleAgents = DEFAULT_MAX_IDLE_AGENTS
+    private readonly maxIdleAgents = DEFAULT_MAX_IDLE_AGENTS,
+    private readonly readCursorCheckpoint: CursorCheckpointReader = readCursorRootBlobId
   ) {
     this.commands = new SlashCommandRegistry(emit)
     this.usage = new SessionUsage(
@@ -351,7 +363,11 @@ export class SessionManager {
     }
   }
 
-  private beginSend(req: SendRequest, internal?: { autoContinue?: boolean }, cancelled?: () => boolean): Promise<void> {
+  private beginSend(
+    req: SendRequest,
+    internal?: { autoContinue?: boolean; reuseUserItem?: { id?: string; managedMessageId?: string } },
+    cancelled?: () => boolean
+  ): Promise<void> {
     const start = async (isCancelled: () => boolean) => {
       const started = await this.beginSendBody(req, isCancelled, internal)
       if (!started) {
@@ -366,7 +382,11 @@ export class SessionManager {
     return cancelled ? start(cancelled) : this.withStartup(req.threadId, start)
   }
 
-  private async beginSendBody(req: SendRequest, cancelled: () => boolean, internal?: { autoContinue?: boolean }): Promise<boolean> {
+  private async beginSendBody(
+    req: SendRequest,
+    cancelled: () => boolean,
+    internal?: { autoContinue?: boolean; reuseUserItem?: { id?: string; managedMessageId?: string } }
+  ): Promise<boolean> {
     if (cancelled()) return false
     if (this.shuttingDown) throw new Error(translate('应用正在关闭'))
     if (this.runs.has(req.threadId)) throw new Error(translate('该对话正在运行中'))
@@ -427,14 +447,23 @@ export class SessionManager {
       proc.force = req.force
 
       const items = this.store.items(thread.id)
-      const userId = newId()
-      const managedMessageId = attachments.length ? userId : undefined
-      const userItem: Item = {
-        id: userId, kind: 'user', text: req.prompt, createdAt: Date.now(),
-        ...(attachments.length ? { attachments, managedMessageId } : {})
+      let userId: string
+      let managedMessageId: string | undefined
+      let addedUserItem: Item | undefined
+      if (internal?.reuseUserItem?.id) {
+        userId = internal.reuseUserItem.id
+        managedMessageId = internal.reuseUserItem.managedMessageId ?? (attachments.length ? userId : undefined)
+      } else {
+        userId = newId()
+        managedMessageId = attachments.length ? userId : undefined
+        const userItem: Item = {
+          id: userId, kind: 'user', text: req.prompt, createdAt: Date.now(),
+          ...(attachments.length ? { attachments, managedMessageId } : {})
+        }
+        items.push(userItem)
+        addedUserItem = userItem
+        if (attachments.length) attachmentsFor(this.store).retain(attachments.map((attachment) => attachment.id))
       }
-      items.push(userItem)
-      if (attachments.length) attachmentsFor(this.store).retain(attachments.map((attachment) => attachment.id))
 
       this.store.updateThread(thread.id, {
         ...(thread.titleKind ? { title: titleFrom(req.prompt.trim() || attachments[0]?.name || ''), titleKind: undefined } : {}),
@@ -450,6 +479,7 @@ export class SessionManager {
 
       const run = this.createRun(thread.id, proc, items, {
         cwd,
+        prompt: req.prompt,
         model: req.model,
         mode: req.mode,
         force: req.force,
@@ -460,7 +490,7 @@ export class SessionManager {
         userItemId: userId
       })
       this.runs.set(thread.id, run)
-      this.queue(thread.id, run, [userItem])
+      if (addedUserItem) this.queue(thread.id, run, [addedUserItem])
       this.emit({ type: 'running', threadId: thread.id, running: true })
       this.onStateChange()
 
@@ -491,6 +521,7 @@ export class SessionManager {
     items: Item[],
     opts: {
       cwd: string
+      prompt?: string
       model: string
       mode: SendRequest['mode']
       force: boolean
@@ -514,6 +545,7 @@ export class SessionManager {
       acceptUpdates: opts.acceptUpdates ?? false,
       force: opts.force,
       mode: opts.mode,
+      prompt: opts.prompt ?? '',
       model: opts.model,
       ...(opts.autoContinue ? { autoContinue: true } : {}),
       ...(opts.wakeup ? { wakeup: true } : {}),
@@ -1031,6 +1063,10 @@ export class SessionManager {
       return
     }
     if (run.proc.provider === 'codex') run.codexUsage = new CodexTurnUsageReader(run.proc.sessionId)
+    if (run.proc.provider === 'cursor' && run.proc.sessionId) {
+      run.cursorCheckpointBefore = this.readCursorCheckpoint(run.proc.sessionId)
+    }
+    run.promptSent = true
     run.timing = new TurnTiming()
     run.proc.suppressWakeups = false
     const result = await run.proc.acp.request('session/prompt', {
@@ -1055,7 +1091,8 @@ export class SessionManager {
       ? 'cancelled' : stop === 'end_turn' && !failedReply ? 'completed' : 'failed')
     if (!this.runs.has(threadId) || run.settled) return
     const codexUsage = run.codexUsage?.read()
-    if (built.contextThroughId && stop === 'end_turn' && !run.stopped) {
+    const retryOnFailure = failedReply && this.resolveAutoContinueMode(threadId, run) === 'retry'
+    if (built.contextThroughId && stop === 'end_turn' && !run.stopped && !retryOnFailure) {
       this.store.updateThread(threadId, { forkContextThroughItemId: undefined })
       this.onStateChange()
     }
@@ -1136,6 +1173,8 @@ export class SessionManager {
     }
 
     const items = this.store.items(threadId)
+    const recover = this.canAutoContinue(threadId, run)
+    const recoverMode = recover ? this.resolveAutoContinueMode(threadId, run) : undefined
     const finalized = finalizeTurnItems({
       items,
       reducer: run.reducer,
@@ -1154,7 +1193,8 @@ export class SessionManager {
       fileChanges,
       codexUsage: run.codexUsage,
       weeklyQuotaEstimate: run.weeklyQuotaEstimate,
-      recover: this.canAutoContinue(threadId, run)
+      recover,
+      recoverMode
     })
     run.resultId = finalized.resultId
 
@@ -1200,7 +1240,10 @@ export class SessionManager {
     if (run.resultId && run.codexAccountPath !== undefined) {
       void this.usage.saveAccountUsage(threadId, run.resultId, run.proc.sessionId, run.codexAccountPath)
     }
-    if (finalized.recover && finalized.continuePrompt) void this.sendAutoContinue(threadId, run, finalized.continuePrompt)
+    if (finalized.recover) {
+      if (finalized.recoverMode === 'retry') void this.sendAutoRetry(threadId, run)
+      else if (finalized.continuePrompt) void this.sendAutoContinue(threadId, run, finalized.continuePrompt)
+    }
   }
 
   /** Cursor disconnects and Codex model-capacity failures get one automatic continue. A repeat shows the error. */
@@ -1209,6 +1252,30 @@ export class SessionManager {
     if (!this.store.thread(threadId)) return false
     return isAutomaticContinueFailure(run.proc.provider, run.failText)
       || isAutomaticContinueFailure(run.proc.provider, run.reducer.lastAssistantText)
+  }
+
+  private resolveAutoContinueMode(threadId: string, run: Run): AutoContinueMode {
+    const items = this.store.items(threadId)
+    const userIndex = run.userItemId ? items.findIndex((it) => it.id === run.userItemId) : -1
+    const priorUserMessages = userIndex >= 0
+      ? items.slice(0, userIndex).filter((it) => it.kind === 'user').length
+      : items.filter((it) => it.kind === 'user').length
+    const turnItems = userIndex >= 0 ? items.slice(userIndex + 1) : items
+    const hasTurnProgress = turnItems.some((item) =>
+      (item.kind === 'tool' && item.status === 'success')
+      || (item.kind === 'assistant' && !!item.text.trim() && !isAutomaticContinueFailure(run.proc.provider, item.text))
+    )
+    const afterCheckpoint = run.proc.provider === 'cursor' && run.proc.sessionId
+      ? this.readCursorCheckpoint(run.proc.sessionId)
+      : undefined
+    return decideAutoContinueMode({
+      provider: run.proc.provider,
+      promptSent: !!run.promptSent,
+      beforeCheckpoint: run.cursorCheckpointBefore,
+      afterCheckpoint,
+      priorUserMessages,
+      hasTurnProgress
+    })
   }
 
   private async sendAutoContinue(threadId: string, run: Run, prompt: string): Promise<void> {
@@ -1223,6 +1290,27 @@ export class SessionManager {
         cli: run.proc.provider,
         worktree: false
       }, { autoContinue: true })
+    } catch (error) {
+      this.emitErrorNotice(threadId, error)
+    }
+  }
+
+  private async sendAutoRetry(threadId: string, run: Run): Promise<void> {
+    if (this.shuttingDown || run.stopped || this.runs.has(threadId) || !this.store.thread(threadId)) return
+    try {
+      await this.beginSend({
+        threadId,
+        prompt: run.prompt,
+        model: run.model,
+        mode: run.mode,
+        force: run.force,
+        cli: run.proc.provider,
+        worktree: false,
+        ...(run.attachments?.length ? { attachmentIds: run.attachments.map((attachment) => attachment.id) } : {})
+      }, {
+        autoContinue: true,
+        reuseUserItem: { id: run.userItemId, managedMessageId: run.managedMessageId }
+      })
     } catch (error) {
       this.emitErrorNotice(threadId, error)
     }
